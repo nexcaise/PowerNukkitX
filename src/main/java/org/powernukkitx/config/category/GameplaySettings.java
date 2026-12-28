@@ -50,7 +50,8 @@ public class GameplaySettings extends OkaeriConfig {
     boolean allowVibrantVisuals = true;
     @Comment("pnx.settings.gameplay.experiments")
     ArrayList<String> experiments = new ArrayList<>(List.of(
-           "data_driven_vanilla_blocks_and_items"
+           "data_driven_vanilla_blocks_and_items",
+           "offhand_parity"
     ));
     @Comment("pnx.settings.gameplay.cacheStructures")
     boolean cacheStructures = false;

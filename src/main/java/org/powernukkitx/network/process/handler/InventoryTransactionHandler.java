@@ -36,6 +36,7 @@ import org.powernukkitx.math.BlockVector3;
 import org.powernukkitx.math.Vector3;
 import org.powernukkitx.network.process.PacketHandler;
 import org.powernukkitx.network.process.PlayerSessionHolder;
+import org.cloudburstmc.protocol.bedrock.data.HandSlot;
 import org.cloudburstmc.protocol.bedrock.data.actor.ActorFlags;
 import org.cloudburstmc.protocol.bedrock.data.payload.inventory.transaction.InventorySourceFlags;
 import org.cloudburstmc.protocol.bedrock.data.payload.inventory.transaction.InventorySourceType;
@@ -92,20 +93,32 @@ public class InventoryTransactionHandler implements PacketHandler<InventoryTrans
                 if (type.equals(ItemReleaseActionType.RELEASE)) {
                     int lastUseTick = player.getLastUseTick(itemFromNetwork.getId());
                     if (lastUseTick != -1) {
-                        Item item = player.getInventory().getItemInMainHand();
+                        HandSlot hand = releaseInventoryTransaction.getHand() == null
+                                ? HandSlot.MAINHAND
+                                : releaseInventoryTransaction.getHand();
+                        Item item = getItemInHand(player, hand);
 
                         int ticksUsed = player.getLevel().getTick() - lastUseTick;
                         if (item.isEdible() && ticksUsed >= item.getUsingTicks()) {
                             if (item.onUse(player, ticksUsed)) {
                                 item.afterUse(player);
+                                setItemInHand(player, hand, player.getInventory().getHeldItemIndex(), item, java.util.List.of(player));
                             }
                         } else if (!item.onRelease(player, ticksUsed)) {
-                            player.getInventory().sendContents(player);
+                            if (hand == HandSlot.OFFHAND) {
+                                player.getOffhandInventory().sendContents(player);
+                            } else {
+                                player.getInventory().sendContents(player);
+                            }
                         }
 
                         player.clearLastUsedItem();
                     } else {
-                        player.getInventory().sendContents(player);
+                        if (releaseInventoryTransaction.getHand() == HandSlot.OFFHAND) {
+                            player.getOffhandInventory().sendContents(player);
+                        } else {
+                            player.getInventory().sendContents(player);
+                        }
                     }
                 } else {
                     log.debug("Unexpected release item action consume from {}", player.getName());
@@ -158,6 +171,38 @@ public class InventoryTransactionHandler implements PacketHandler<InventoryTrans
         player.dropItem(item);
     }
 
+    /**
+     * Returns the item the player is currently wielding in the given hand.
+     *
+     * @param player the player
+     * @param hand   the hand slot reported by the client, {@code null} is treated as main hand
+     * @return the item in the requested hand
+     */
+    private static Item getItemInHand(Player player, HandSlot hand) {
+        return hand == HandSlot.OFFHAND
+                ? player.getInventory().getItemInOffhand()
+                : player.getInventory().getItemInMainHand();
+    }
+
+    /**
+     * Writes the item back into the hand it was used from, syncing to the client.
+     *
+     * @param player        the player
+     * @param hand          the hand slot the item was used from
+     * @param mainHandSlot  the hotbar slot for the main hand, ignored for the offhand
+     * @param item          the resulting item
+     * @param viewers       the players to notify
+     */
+    private static void setItemInHand(Player player, HandSlot hand, int mainHandSlot, Item item, java.util.Collection<Player> viewers) {
+        if (hand == HandSlot.OFFHAND) {
+            player.getInventory().setItemInOffhand(item);
+            player.getOffhandInventory().sendContents(viewers);
+        } else {
+            player.getInventory().setItem(mainHandSlot, item);
+            player.getInventory().sendSlot(mainHandSlot, viewers);
+        }
+    }
+
     private void handleUseItemOnEntity(@NotNull PlayerHandle playerHandle, @NotNull ItemUseOnActorInventoryTransaction transaction) {
         Player player = playerHandle.player;
         Entity target = player.level.getEntity(transaction.getRuntimeId());
@@ -165,14 +210,19 @@ public class InventoryTransactionHandler implements PacketHandler<InventoryTrans
             return;
         }
         ItemUseOnActorActionType type = transaction.getActionType();
-        if (player.getInventory().getHeldItemIndex() != transaction.getSlot()) {
+        HandSlot hand = transaction.getHand() == null ? HandSlot.MAINHAND : transaction.getHand();
+        if (hand == HandSlot.MAINHAND && player.getInventory().getHeldItemIndex() != transaction.getSlot()) {
             player.getInventory().equipItem(transaction.getSlot());
         }
         final Item itemFromNetwork = Item.fromNetwork(transaction.getItem());
-        if (!itemFromNetwork.equalsExact(player.getInventory().getItemInMainHand())) {
-            player.getInventory().sendHeldItem(player);
+        if (!itemFromNetwork.equalsExact(getItemInHand(player, hand))) {
+            if (hand == HandSlot.OFFHAND) {
+                player.getOffhandInventory().sendContents(player);
+            } else {
+                player.getInventory().sendHeldItem(player);
+            }
         }
-        Item item = player.getInventory().getItemInMainHand();
+        Item item = getItemInHand(player, hand);
         if (type.equals(ItemUseOnActorActionType.INTERACT)) {
             if (!player.canInteract(target, player.isCreative() ? 8 : 5)) {
                 return;
@@ -209,14 +259,18 @@ public class InventoryTransactionHandler implements PacketHandler<InventoryTrans
                     }
                 }
 
-                if (forceSetSlot || item.isNull() || Objects.equals(player.getInventory().getItemInMainHand().getId(), item.getId())) {
-                    player.getInventory().setItem(transaction.getSlot(), item);
+                if (forceSetSlot || item.isNull() || Objects.equals(getItemInHand(player, hand).getId(), item.getId())) {
+                    setItemInHand(player, hand, transaction.getSlot(), item, player.getViewers().values());
                 } else {
-                    logTriedToSetButHadInHand(playerHandle, item, player.getInventory().getItemInMainHand());
+                    logTriedToSetButHadInHand(playerHandle, item, getItemInHand(player, hand));
                 }
             } else {
                 //Otherwise nametag still gets consumed on client side
-                player.getInventory().sendContents(player);
+                if (hand == HandSlot.OFFHAND) {
+                    player.getOffhandInventory().sendContents(player);
+                } else {
+                    player.getInventory().sendContents(player);
+                }
             }
         } else if (type.equals(ItemUseOnActorActionType.ATTACK)) {
             if (target instanceof Player && !player.getAdventureSettings().get(AdventureSettings.Type.ATTACK_PLAYERS)
@@ -289,12 +343,12 @@ public class InventoryTransactionHandler implements PacketHandler<InventoryTrans
             if (item.isTool() && (player.isSurvival() || player.isAdventure())) {
                 if (item.useOn(target) && item.getDamage() >= item.getMaxDurability()) {
                     player.getLevel().addSound(player, Sound.RANDOM_BREAK);
-                    player.getInventory().setItem(transaction.getSlot(), Item.AIR);
+                    setItemInHand(player, hand, transaction.getSlot(), Item.AIR, player.getViewers().values());
                 } else {
-                    if (item.isNull() || Objects.equals(player.getInventory().getItemInMainHand().getId(), item.getId())) {
-                        player.getInventory().setItem(transaction.getSlot(), item);
+                    if (item.isNull() || Objects.equals(getItemInHand(player, hand).getId(), item.getId())) {
+                        setItemInHand(player, hand, transaction.getSlot(), item, player.getViewers().values());
                     } else {
-                        logTriedToSetButHadInHand(playerHandle, item, player.getInventory().getItemInMainHand());
+                        logTriedToSetButHadInHand(playerHandle, item, getItemInHand(player, hand));
                     }
                 }
             }
@@ -302,7 +356,11 @@ public class InventoryTransactionHandler implements PacketHandler<InventoryTrans
     }
 
     private void resyncPlace(@NotNull Player player, @NotNull ItemUseInventoryTransaction transaction) {
-        player.getInventory().sendSlot(transaction.getSlot(), player);
+        if (transaction.getHand() == HandSlot.OFFHAND) {
+            player.getOffhandInventory().sendContents(player);
+        } else {
+            player.getInventory().sendSlot(transaction.getSlot(), player);
+        }
         BlockVector3 blockVector = BlockVector3.fromNetwork(transaction.getPosition());
         if (blockVector.distanceSquared(player) > 10000) {
             return;
@@ -317,7 +375,8 @@ public class InventoryTransactionHandler implements PacketHandler<InventoryTrans
         BlockVector3 blockVector = BlockVector3.fromNetwork(transaction.getPosition());
         BlockFace face = BlockFace.fromIndex(transaction.getFace());
         ItemUseActionType type = transaction.getActionType();
-        if (player.getInventory().getHeldItemIndex() != transaction.getSlot()) {
+        HandSlot hand = transaction.getHand() == null ? HandSlot.MAINHAND : transaction.getHand();
+        if (hand == HandSlot.MAINHAND && player.getInventory().getHeldItemIndex() != transaction.getSlot()) {
             player.getInventory().equipItem(transaction.getSlot());
         }
         switch (type) {
@@ -326,22 +385,21 @@ public class InventoryTransactionHandler implements PacketHandler<InventoryTrans
                 if (!itemInHandNet.canBeActivated()) player.setDataFlag(ActorFlags.USING_ITEM, false);
                 if (player.canInteract(blockVector.add(0.5, 0.5, 0.5))) {
                     if (player.isCreative()) {
-                        Item i = player.getInventory().getItemInMainHand();
+                        Item i = getItemInHand(player, hand);
                         if (player.level.useItemOn(blockVector.asVector3(), i, face, transaction, player) != null) {
                             return;
                         }
-                    } else if (player.getInventory().getItemInMainHand().equals(itemInHandNet, true, false)) {
-                        Item i = player.getInventory().getItemInMainHand();
+                    } else if (getItemInHand(player, hand).equals(itemInHandNet, true, false)) {
+                        Item i = getItemInHand(player, hand);
                         Item oldItem = i.clone();
                         //TODO: Implement adventure mode checks
                         if ((i = player.level.useItemOn(blockVector.asVector3(), i, face, transaction, player)) != null) {
                             if (!i.equals(oldItem) || i.getCount() != oldItem.getCount()) {
                                 if (Objects.equals(oldItem.getId(), i.getId()) || i.isNull()) {
-                                    player.getInventory().setItem(transaction.getSlot(), i);
+                                    setItemInHand(player, hand, transaction.getSlot(), i, player.getViewers().values());
                                 } else {
                                     logTriedToSetButHadInHand(playerHandle, i, oldItem);
                                 }
-                                player.getInventory().sendSlot(transaction.getSlot(), player.getViewers().values());
                             }
                             return;
                         }
@@ -352,7 +410,7 @@ public class InventoryTransactionHandler implements PacketHandler<InventoryTrans
             case USE -> {
                 Item item;
                 Item useItemDataItem = Item.fromNetwork(transaction.getItem());
-                Item serverItemInHand = player.getInventory().getItemInMainHand();
+                Item serverItemInHand = getItemInHand(player, hand);
                 Vector3 directionVector = player.getDirectionVector();
                 // Removes Damage Tag that the client adds, but we do not store.
                 if (useItemDataItem.hasNbt() && (!serverItemInHand.hasNbt() || !serverItemInHand.getNbt().contains("Damage"))) {
@@ -365,7 +423,11 @@ public class InventoryTransactionHandler implements PacketHandler<InventoryTrans
                     item = serverItemInHand;
                 } else if (!serverItemInHand.equals(useItemDataItem)) {
                     player.getServer().getLogger().debug("Item received did not match item in hand."); //Client seems to send multiple packets with the same durability.
-                    player.getInventory().sendHeldItem(player);
+                    if (hand == HandSlot.OFFHAND) {
+                        player.getOffhandInventory().sendContents(player);
+                    } else {
+                        player.getInventory().sendHeldItem(player);
+                    }
                     return;
                 } else {
                     item = serverItemInHand;
@@ -381,15 +443,15 @@ public class InventoryTransactionHandler implements PacketHandler<InventoryTrans
                     if (interactEvent.getItem() instanceof ItemFireworkRocket && player.isGliding()) {
                         player.setMotion(player.getMotion());
                     }
-                    player.getInventory().sendSlot(transaction.getSlot(), player);
+                    setItemInHand(player, hand, transaction.getSlot(), item, java.util.List.of(player));
                     return;
                 }
                 if (item.onClickAir(player, directionVector)) {
                     if (!player.isCreative()) {
-                        if (item.isNull() || Objects.equals(player.getInventory().getItemInMainHand().getId(), item.getId())) {
-                            player.getInventory().setItem(transaction.getSlot(), item);
+                        if (item.isNull() || Objects.equals(getItemInHand(player, hand).getId(), item.getId())) {
+                            setItemInHand(player, hand, transaction.getSlot(), item, player.getViewers().values());
                         } else {
-                            logTriedToSetButHadInHand(playerHandle, item, player.getInventory().getItemInMainHand());
+                            logTriedToSetButHadInHand(playerHandle, item, getItemInHand(player, hand));
                         }
                     }
                     if (!player.isUsingItem(item.getId())) {
@@ -418,23 +480,26 @@ public class InventoryTransactionHandler implements PacketHandler<InventoryTrans
                     return;
                 }
                 player.resetInventory();
-                Item i = player.getInventory().getItemInMainHand();
+                Item i = getItemInHand(player, hand);
                 Item oldItem = i.clone();
                 if (player.isSurvival() || player.isAdventure()) {
                     if (player.canInteract(blockVector.add(0.5, 0.5, 0.5), 7) && (i = player.level.useBreakOn(blockVector.asVector3(), face, i, player, true)) != null) {
                         player.getFoodData().exhaust(0.005);
                         if (!i.equals(oldItem) || i.getCount() != oldItem.getCount()) {
                             if (Objects.equals(oldItem.getId(), i.getId()) || i.isNull()) {
-                                player.getInventory().setItem(transaction.getSlot(), i);
+                                setItemInHand(player, hand, transaction.getSlot(), i, player.getViewers().values());
                             } else {
                                 logTriedToSetButHadInHand(playerHandle, i, oldItem);
                             }
-                            player.getInventory().sendSlot(transaction.getSlot(), player.getViewers().values());
                         }
                         return;
                     }
                 }
-                player.getInventory().sendContents(player);
+                if (hand == HandSlot.OFFHAND) {
+                    player.getOffhandInventory().sendContents(player);
+                } else {
+                    player.getInventory().sendContents(player);
+                }
                 if (blockVector.distanceSquared(player) < 10000) {
                     Block target = player.level.getBlock(blockVector.asVector3());
                     player.level.sendBlocks(new Player[]{player}, new Block[]{target}, UpdateBlockPacket.FLAG_ALL_PRIORITY, 0);
@@ -448,7 +513,7 @@ public class InventoryTransactionHandler implements PacketHandler<InventoryTrans
             case USE_AS_ATTACK -> {
                 Item item;
                 Item useItemDataItem = Item.fromNetwork(transaction.getItem());
-                Item serverItemInHand = player.getInventory().getItemInMainHand();
+                Item serverItemInHand = getItemInHand(player, hand);
                 Vector3 directionVector = player.getDirectionVector();
                 // Removes Damage Tag that the client adds, but we do not store.
                 if (useItemDataItem.hasNbt() && (!serverItemInHand.hasNbt() || !serverItemInHand.getNbt().contains("Damage"))) {
@@ -461,7 +526,11 @@ public class InventoryTransactionHandler implements PacketHandler<InventoryTrans
                     item = serverItemInHand;
                 } else if (!serverItemInHand.equals(useItemDataItem)) {
                     player.getServer().getLogger().debug("Item received did not match item in hand.");
-                    player.getInventory().sendHeldItem(player);
+                    if (hand == HandSlot.OFFHAND) {
+                        player.getOffhandInventory().sendContents(player);
+                    } else {
+                        player.getInventory().sendHeldItem(player);
+                    }
                     return;
                 } else {
                     item = serverItemInHand;
@@ -472,7 +541,7 @@ public class InventoryTransactionHandler implements PacketHandler<InventoryTrans
                 playerHandle.setInteract();
 
                 if (interactEvent.isCancelled()) {
-                    player.getInventory().sendSlot(transaction.getSlot(), player);
+                    setItemInHand(player, hand, transaction.getSlot(), item, java.util.List.of(player));
                     return;
                 }
 

@@ -90,6 +90,8 @@ public class GameplaySettings extends OkaeriConfig {
     double itemMergeRadius = 1.0d;
     @Comment("pnx.settings.gameplay.itemRestingScanInterval")
     int itemRestingScanInterval = 1;
+    @Comment("pnx.settings.gameplay.maxItemStackSize")
+    int maxItemStackSize = 64;
     @Comment("pnx.settings.gameplay.enableExplosionBlockDamage")
     boolean enableExplosionBlockDamage = true;
     @Comment("pnx.settings.gameplay.enableBlockGravity")

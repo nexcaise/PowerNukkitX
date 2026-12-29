@@ -1906,15 +1906,41 @@ public abstract class Item implements Cloneable, ItemID {
     }
 
     /**
-     * Define the maximum number of items to be stacked
+     * Define the maximum number of items to be stacked.
+     *
+     * <p>Vanilla stackable items default to 64. The {@code maxItemStackSize} config option
+     * ({@code pnx.yml -> settings.gameplay-settings.maxItemStackSize}) can raise that limit for
+     * vanilla stackable items. Items with a non-default or explicitly defined max stack size
+     * (tools, armor, custom items with {@code minecraft:max_stack_size}) keep their own value.
      */
     public int getMaxStackSize() {
         int size = this.definition.getMaxStackSize();
-        if (block == null || size != DEFAULT_DEFINITION.getMaxStackSize()
-                || this.definition instanceof CustomItemDefinition custom && custom.hasComponent("minecraft:max_stack_size")) {
+        boolean isDefault = size == DEFAULT_DEFINITION.getMaxStackSize();
+        if (!isDefault) {
             return size;
         }
-        return block.getItemMaxStackSize();
+        if (this.definition instanceof CustomItemDefinition custom && custom.hasComponent("minecraft:max_stack_size")) {
+            return size;
+        }
+        int natural = (block != null) ? block.getItemMaxStackSize() : size;
+        int configured = configuredMaxItemStackSize();
+        if (natural >= DEFAULT_DEFINITION.getMaxStackSize() && configured > natural) {
+            return configured;
+        }
+        return natural;
+    }
+
+    /**
+     * The globally configured max item stack size, null-safe before the server is initialized.
+     * Clamped to the protocol/{@code /give} upper bound (32767) to avoid overflow.
+     */
+    private static int configuredMaxItemStackSize() {
+        int configured = DEFAULT_DEFINITION.getMaxStackSize();
+        Server server = Server.getInstance();
+        if (server != null && server.getSettings() != null) {
+            configured = server.getSettings().gameplaySettings().maxItemStackSize();
+        }
+        return Math.max(1, Math.min(configured, 32767));
     }
 
 

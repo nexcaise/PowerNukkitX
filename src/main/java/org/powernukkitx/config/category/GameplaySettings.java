@@ -1,6 +1,7 @@
 package org.powernukkitx.config.category;
 
 import org.powernukkitx.config.category.gameplay.CdnPackSettings;
+import org.powernukkitx.config.category.gameplay.OffhandSettings;
 import eu.okaeri.configs.OkaeriConfig;
 import eu.okaeri.configs.annotation.Comment;
 import lombok.Data;
@@ -50,8 +51,11 @@ public class GameplaySettings extends OkaeriConfig {
     boolean allowVibrantVisuals = true;
     @Comment("pnx.settings.gameplay.experiments")
     ArrayList<String> experiments = new ArrayList<>(List.of(
-           "data_driven_vanilla_blocks_and_items"
+           "data_driven_vanilla_blocks_and_items",
+           "offhand_parity"
     ));
+    @Comment("pnx.settings.gameplay.offhand")
+    OffhandSettings offhand = new OffhandSettings();
     @Comment("pnx.settings.gameplay.cacheStructures")
     boolean cacheStructures = false;
     @Comment("pnx.settings.gameplay.enableEdu")

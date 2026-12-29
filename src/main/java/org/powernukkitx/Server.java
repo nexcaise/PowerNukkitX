@@ -592,8 +592,16 @@ public class Server {
         this.scheduler = new ServerScheduler();
 
         this.experiments = new ArrayList<>();
-        for (String experiment : settings.gameplaySettings().experiments())
+        // The offhand_parity experiment is only advertised to clients when the
+        // offhand feature is enabled in pnx.yml; the individual sub-features
+        // (shield, swap, placement) are gated server-side via OffhandFeature.
+        boolean offhandEnabled = settings.gameplaySettings().offhand().enableOffhand();
+        for (String experiment : settings.gameplaySettings().experiments()) {
+            if ("offhand_parity".equals(experiment) && !offhandEnabled) {
+                continue;
+            }
             experiments.add(new ExperimentToggle(experiment, true));
+        }
 
         this.entityMetadata = new EntityMetadataStore();
         this.playerMetadata = new PlayerMetadataStore();

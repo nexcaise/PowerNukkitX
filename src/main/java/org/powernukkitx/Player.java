@@ -138,6 +138,7 @@ import org.powernukkitx.item.Item;
 import org.powernukkitx.item.ItemArmor;
 import org.powernukkitx.item.ItemArrow;
 import org.powernukkitx.item.ItemID;
+import org.powernukkitx.item.ItemShield;
 import org.powernukkitx.item.ItemTool;
 import org.powernukkitx.item.StorageItem;
 import org.powernukkitx.item.customitem.ItemDataDriven;
@@ -435,6 +436,24 @@ public class Player extends EntityHuman implements CommandSender, ChunkLoader, I
     private int lastFertilizerUseTick = Integer.MIN_VALUE;
     @Getter
     protected Item lastUsedItem = null;
+
+    /**
+     * Active Shield flag: when true, the shield in the offhand is being actively raised by the
+     * use (right-click) button instead of only by sneaking, matching Bedrock's active shield
+     * behaviour. Set on shield USE and cleared on ITEM_RELEASE.
+     */
+    @Getter
+    @Setter
+    protected boolean activeShieldUse = false;
+
+    /**
+     * True while the item currently being consumed was used from the offhand. Used to decrement
+     * the correct inventory slot (offhand instead of the main hotbar) so offhand consumables do
+     * not dupe or wrongly consume the main-hand item.
+     */
+    @Getter
+    @Setter
+    protected boolean consumingFromOffhand = false;
 
     // inventory system
     protected int windowsCnt = 1;
@@ -2870,6 +2889,104 @@ public class Player extends EntityHuman implements CommandSender, ChunkLoader, I
         }
         this.lastUsedItem = item;
         this.setLastUseTick(item.getId(), this.getLevel().getTick());
+    }
+
+    /**
+     * Active Shield override for Bedrock parity: the offhand shield also blocks when the player
+     * presses the use (right-click) button, not only while sneaking. This mirrors Jarity's
+     * client-side {@code Actor::isSneaking} hook. Returns {@code true} when the use-button trigger
+     * is active (USE or USE_AS_ATTACK on a shield in the offhand with no main-hand use action) or
+     * when the vanilla sneaking condition already applies.
+     */
+    @Override
+    public boolean shouldBlockWithShield() {
+        if (super.shouldBlockWithShield()) {
+            return true;
+        }
+        // Active Shield: block while the use-button trigger is active, the offhand holds a
+        // shield, and right-click shield blocking is enabled.
+        return this.activeShieldUse
+                && this.hasShieldReady()
+                && isRightClickShieldParityEnabled()
+                && this.getOffhandInventory().getItem(0) instanceof ItemShield;
+    }
+
+    /**
+     * Whether right-click shield blocking from the offhand is enabled. Requires the master
+     * offhand toggle and the dedicated right-click-shield toggle from {@code pnx.yml}.
+     */
+    private static boolean isRightClickShieldParityEnabled() {
+        return OffhandFeature.isEnabled() && OffhandFeature.isRightClickShieldEnabled();
+    }
+
+    /**
+     * Whether the main-hand &harr; off-hand swap control is enabled. Requires the master
+     * offhand toggle and the dedicated swap-hands toggle from {@code pnx.yml}.
+     */
+    private static boolean isSwapHandsParityEnabled() {
+        return OffhandFeature.isEnabled() && OffhandFeature.isSwapHandsEnabled();
+    }
+
+    /**
+     * Engage the Active Shield: raise the offhand shield via the use (right-click) button when
+     * right-click shield blocking is enabled and a shield is held in the offhand. The client
+     * already resolves main-hand/off-hand use priority (it only sends an offhand USE when the
+     * main hand has no applicable use action), so the server simply raises the shield here.
+     */
+    public void activateShieldUse() {
+        if (isRightClickShieldParityEnabled()
+                && this.getOffhandInventory().getItem(0) instanceof ItemShield) {
+            this.activeShieldUse = true;
+            this.setBlocking(true);
+        }
+    }
+
+    /**
+     * Drop the Active Shield when the use button is released.
+     */
+    public void deactivateShieldUse() {
+        if (this.activeShieldUse) {
+            this.activeShieldUse = false;
+            this.setBlocking(false);
+        }
+    }
+
+    /**
+     * Swaps the items held in the main hand and the offhand, triggered by the Bedrock
+     * swap-hands control (the {@code F} key on keyboard/mouse, the left face button on
+     * controllers). The selected hotbar slot is preserved so the swapped main-hand item stays
+     * in the same slot. Fires a {@link PlayerTransferItemEvent} of type {@code SWAP}.
+     */
+    public void swapOffHand() {
+        if (!isSwapHandsParityEnabled()) {
+            return;
+        }
+        Item mainHand = this.getInventory().getItemInMainHand();
+        Item offhand = this.getOffhandInventory().getItem(0);
+
+        PlayerTransferItemEvent event = new PlayerTransferItemEvent(
+                this,
+                PlayerTransferItemEvent.Type.SWAP,
+                mainHand,
+                offhand.isNull() ? null : offhand,
+                this.getInventory().getHeldItemIndex(),
+                0,
+                this.getInventory(),
+                this.getOffhandInventory()
+        );
+        this.getServer().getPluginManager().callEvent(event);
+        if (event.isCancelled()) {
+            this.getInventory().sendHeldItem(this.getViewers().values());
+            this.getOffhandInventory().sendContents(this.getViewers().values());
+            return;
+        }
+
+        // Swap: the offhand item becomes the main-hand item and vice versa.
+        this.getInventory().setItemInMainHand(offhand, false);
+        this.getOffhandInventory().setItem(0, mainHand, false);
+
+        this.getInventory().sendHeldItem(this.getViewers().values());
+        this.getOffhandInventory().sendContents(this.getViewers().values());
     }
 
     /**

@@ -119,6 +119,13 @@ public class PlayerActionHandler implements PacketHandler<PlayerActionPacket> {
                     player.setSpinAttacking(false);
                 }
             }
+            case PlayerActionType.INTERNAL_UPDATE -> {
+                // Bedrock swap-hands control (F key / controller left face button): exchange the
+                // main-hand and offhand items. The offhand parity experiment enables this control.
+                // (Renamed to SWAP_OFFHAND in protocol 2259; the Beta8 protocol still uses
+                // INTERNAL_UPDATE for this action.)
+                player.swapOffHand();
+            }
             case PlayerActionType.INTERACT_WITH_BLOCK -> {
                 //TODO
             }

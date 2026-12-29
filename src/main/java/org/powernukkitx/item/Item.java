@@ -1,5 +1,6 @@
 package org.powernukkitx.item;
 
+import org.powernukkitx.OffhandFeature;
 import org.powernukkitx.Player;
 import org.powernukkitx.Server;
 import org.powernukkitx.block.Block;
@@ -2165,7 +2166,13 @@ public abstract class Item implements Cloneable, ItemID {
             player.completeUsingItem(this.getRuntimeId(), ItemUseMethod.EAT);
 
             if (player.isAdventure() || player.isSurvival()) {
-                player.getInventory().decreaseCount(player.getInventory().getHeldItemIndex());
+                // Consume from the correct hand: offhand consumables decrement the offhand slot
+                // instead of the main hotbar, preventing offhand food dupe / wrong main-hand loss.
+                if (player.isConsumingFromOffhand()) {
+                    player.getOffhandInventory().decreaseCount(0);
+                } else {
+                    player.getInventory().decreaseCount(player.getInventory().getHeldItemIndex());
+                }
                 handleUsingConvertsTo(player);
                 player.getLevel().addSound(player, Sound.RANDOM_BURP);
             }
@@ -2647,17 +2654,38 @@ public abstract class Item implements Cloneable, ItemID {
         return null;
     }
 
+    /**
+     * Whether vanilla items are allowed in the offhand. When enabled, vanilla items are
+     * injected with the {@code minecraft:allow_off_hand} component so the client accepts them in
+     * the offhand slot (vanilla items are barred from the offhand by default).
+     */
+    private static boolean isOffhandParityEnabled() {
+        return OffhandFeature.isEnabled() && OffhandFeature.isOffhandPlacementEnabled();
+    }
+
     public ItemData toNetwork() {
         final boolean hasNbt = this.getNbt() != null;
         if ((this.getNetId() == null || this.getNetId() == 0) && !this.getIdentifier().equals(Item.AIR.getIdentifier())) {
             this.autoAssignStackNetworkId();
         }
 
+        CompoundTag tag = this.getNbt();
+        // Off-hand parity: vanilla items lack the minecraft:allow_off_hand component, so the client
+        // refuses to place them in the offhand. Inject the component (the client honours it on
+        // vanilla items too) without altering the stored NBT or the item definition.
+        if (tag != null && !isCustomItem() && isOffhandParityEnabled()
+                && !tag.contains("minecraft:allow_off_hand")) {
+            CompoundTag withOffHand = tag.copy();
+            withOffHand.putCompound("minecraft:allow_off_hand",
+                    new CompoundTag().putByte("value", (byte) 1));
+            tag = withOffHand;
+        }
+
         return ItemData.builder()
                 .definition(this.getItemDefinition())
                 .damage(this.getDamage())
                 .count(this.getCount())
-                .tag(this.getNbt() == null ? null : this.getNbt().toNetwork())
+                .tag(tag == null ? null : tag.toNetwork())
                 .canPlace(!hasNbt ? new String[0] : listTagToStringArray(this.getCanPlaceOn()))
                 .canBreak(!hasNbt ? new String[0] : listTagToStringArray(this.getCanDestroy()))
                 .blockDefinition(new RuntimeBlockDefinition(this.getNetworkBlockRuntimeId()))

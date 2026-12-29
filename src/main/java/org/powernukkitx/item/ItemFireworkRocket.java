@@ -45,7 +45,13 @@ public class ItemFireworkRocket extends Item {
             this.spawnFirework(level, block);
 
             if (!player.isCreative()) {
-                player.getInventory().decreaseCount(player.getInventory().getHeldItemIndex());
+                // Consume from the correct hand so offhand firework rockets do not dupe or
+                // wrongly consume the main-hand item.
+                if (player.isConsumingFromOffhand()) {
+                    player.getOffhandInventory().decreaseCount(0);
+                } else {
+                    player.getInventory().decreaseCount(player.getInventory().getHeldItemIndex());
+                }
             }
 
             return true;
